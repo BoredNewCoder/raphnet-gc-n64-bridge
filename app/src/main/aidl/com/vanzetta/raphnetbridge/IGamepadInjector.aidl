@@ -20,4 +20,8 @@ interface IGamepadInjector {
     // isn't open.
     int pollForceFeedback(int timeoutMs);
     void destroy();
+    // Removes the uinput device (adapter unplugged). openDevice() brings it back.
+    void closeDevice();
+    // True while Moonlight's streaming screen is in front. Needs the shell UID, so it lives here.
+    boolean isMoonlightStreaming();
 }

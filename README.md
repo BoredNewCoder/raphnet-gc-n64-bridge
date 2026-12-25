@@ -9,6 +9,22 @@ RetroPad-style binds.
 **This is an unofficial, third-party project. Not affiliated with,
 endorsed by, or supported by [raphnet.net](https://raphnet.net).**
 
+## Changes in 1.6 (since 0.1)
+
+- **Automatic N64/GC switching**, from the trigger values. The Mode button still overrides until a controller swap.
+- **Moonlight layout** while Moonlight's stream screen is in front: an Xbox-style controller (N64: B=X, C=right stick, Z=LB, L/R=triggers. GameCube: Z=RB, analog L/R=triggers, L/R click=LB/left stick click).
+- **Axes changed in the emulator layout too:** the C-stick is now on `ABS_Z`/`ABS_RZ`, the triggers on `ABS_BRAKE`/`ABS_GAS`, and the Y direction of both sticks changed (N64 main stick flipped, C-stick flipped). Existing emulator bindings may need to be redone.
+- GameCube analog triggers are zeroed at their resting value.
+- **Rumble:** the virtual gamepad no longer has force feedback, after the Shield's input system froze while removing it (cause not proven). Rumble requests are now read from Moonlight's log (first gamepad only), and only for a pad used in the last 60 seconds. **RetroArch rumble does not work. N64 rumble in RetroArch is on hold.**
+- The virtual gamepad stays while the adapter is unplugged, with all buttons released.
+- Quick button taps are no longer dropped, and the in-app log only shows real input changes.
+- Pressing A on the app's own screen no longer presses the Mode button.
+- Plugging in no longer opens the app, and the bridge now starts after a reboot.
+- The app waits for Android's saved USB permission before asking. With Shizuku running, access to an adapter you approved before is restored without the box.
+- The `TEST_RUMBLE` broadcast now requires the `DUMP` permission (`adb shell` has it).
+
+**RetroArch tip:** RetroArch 1.22.2 on the Shield ignores a controller first used after a game is already running. Start the game with the controller you will play with.
+
 ## Why this exists
 
 raphnet's GC/N64-to-USB adapter reports D-Pad Left as raw `BTN_MODE` —
@@ -40,6 +56,8 @@ got silently dropped).
 
 ## What works (continued)
 
+- **Automatic N64/GC switching:** picked from the trigger values (GameCube rests above zero,
+  N64 reports 0) after one steady second. The toggle below still overrides until a controller swap.
 - **N64/GC mode toggle** — tap the button under the log in-app to switch.
   Persisted across restarts, picks a distinct uinput device name per mode
   ("Raphnet N64 Bridge Gamepad" / "Raphnet GC Bridge Gamepad") so
@@ -49,10 +67,8 @@ got silently dropped).
   and ruled out — this adapter's firmware doesn't respond on that
   command channel at all in normal mode (confirmed live via a sanity
   check with a simpler command too, not just one failed attempt).
-- **GameCube main stick Y-axis fix** — GC mode applies a confirmed
-  correction for the raw stick reading coming out inverted; N64's
-  formula is untouched (already validated correct across a full real
-  play session before this fix existed).
+- **Main stick Y-axis fix** — the raw stick reading came out inverted; the
+  correction, first applied to GameCube only, now applies to N64 too.
 - Main stick and C-stick both confirmed live at the raw USB level for
   GameCube mode too — full range, clean values, no dead zone on either
   axis. Binding them (and the rest of GC's RetroPad set) in RetroArch is
@@ -81,7 +97,11 @@ Android keycode naming coincidence, unrelated to GameCube's own Z
 button), and **L-Analog**/**R-Analog** to the analog axis, matching real
 GameCube hardware's separate click-vs-pressure signals.
 
-**Rumble works — real fix, live-confirmed 2026-08-17.** The earlier
+**Current state: the virtual gamepad has no force feedback, so RetroArch and Dolphin cannot
+rumble this pad.** The notes below are history; the adapter-side rumble command they describe
+is still what the app uses.
+
+**Adapter rumble fix, live-confirmed 2026-08-17.** The earlier
 "dead end" (below, kept for history) was diagnosed via raphnet's own
 vendor command `RQ_RNT_SET_VIBRATION`, sent as a Feature Report on
 report ID 0 — that whole command channel turned out to be unresponsive
@@ -191,8 +211,8 @@ see step 5).
    work without it.
 4. Open this app, grant it Shizuku permission when prompted.
 5. Plug in the raphnet adapter with a GC or N64 controller attached.
-6. In-app, tap the mode button to match whichever controller you have
-   connected (defaults to N64).
+6. The app picks N64 or GC mode by itself (defaults to N64). Tap the mode
+   button in-app to override.
 7. In RetroArch, the device will show up as **"Raphnet N64 Bridge
    Gamepad"** or **"Raphnet GC Bridge Gamepad"** depending on the mode
    you picked — bind normally, D-Pad Left now works.

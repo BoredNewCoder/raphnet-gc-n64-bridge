@@ -52,12 +52,64 @@ static void write_event(int fd, unsigned short type, unsigned short code, int va
     }
 }
 
+// Second layout, used while Moonlight is streaming: the pad looks like an ordinary Xbox-style controller, so
+// Sunshine's virtual Xbox 360 pad on the PC gets sensible buttons. The device name picks the layout at creation.
+// N64 follows the user's own "8BitDo" profile in RMG: B = X, C buttons = right stick, Z = left bumper,
+// L and R = triggers. GameCube: same letters, Z = right bumper, analog L/R = triggers, the L/R click = left
+// bumper / left stick click.
+static int moonlight = 0;
+static int moonlight_n64 = 0;
+
+struct key_map { int bit; int code; };
+static const struct key_map moon_n64[] = {
+    {0, BTN_SOUTH}, {1, BTN_NORTH /* 307 = Android X */}, {2, BTN_TL}, {3, BTN_START},
+};
+static const struct key_map moon_gc[] = {
+    {0, BTN_SOUTH}, {1, BTN_EAST}, {7, BTN_NORTH /* X */}, {8, BTN_WEST /* 308 = Android Y */},
+    {2, BTN_TR}, {3, BTN_START}, {4, BTN_TL}, {5, BTN_THUMBL},
+};
+
+static void setup_axis(struct uinput_user_dev *dev, int fd, int axis, int min, int max) {
+    ioctl(fd, UI_SET_ABSBIT, axis);
+    dev->absmin[axis] = min;
+    dev->absmax[axis] = max;
+}
+
+static void send_moonlight(int fd, int bits, int x, int y, int cx, int cy, int lt, int rt) {
+    const struct key_map *map = moonlight_n64 ? moon_n64 : moon_gc;
+    size_t count = moonlight_n64 ? sizeof(moon_n64) / sizeof(moon_n64[0]) : sizeof(moon_gc) / sizeof(moon_gc[0]);
+    for (size_t i = 0; i < count; i++) {
+        write_event(fd, EV_KEY, map[i].code, (bits >> map[i].bit) & 1);
+    }
+#define BIT(n) ((bits >> (n)) & 1)
+    int rx, ry;
+    if (moonlight_n64) {
+        rx = (BIT(9) - BIT(8)) * 16000; // C-Right / C-Left
+        ry = (BIT(7) - BIT(6)) * 16000; // C-Down / C-Up
+        lt = BIT(4) ? 16000 : 0;        // L
+        rt = BIT(5) ? 16000 : 0;        // R
+    } else {
+        rx = cx;
+        ry = -cy; // same extra flip the GameCube main stick needs
+    }
+    write_event(fd, EV_ABS, ABS_HAT0X, BIT(13) - BIT(12));
+    write_event(fd, EV_ABS, ABS_HAT0Y, BIT(11) - BIT(10));
+#undef BIT
+    write_event(fd, EV_ABS, ABS_X, x);
+    write_event(fd, EV_ABS, ABS_Y, y);
+    write_event(fd, EV_ABS, ABS_Z, rx);
+    write_event(fd, EV_ABS, ABS_RZ, ry);
+    write_event(fd, EV_ABS, ABS_BRAKE, lt);
+    write_event(fd, EV_ABS, ABS_GAS, rt);
+    write_event(fd, EV_SYN, SYN_REPORT, 0);
+}
+
 JNIEXPORT jint JNICALL
 Java_com_vanzetta_raphnetbridge_GamepadInjectorService_nativeOpenUinput(JNIEnv *env, jobject thiz, jstring jname) {
     (void) thiz;
     const char *name = (*env)->GetStringUTFChars(env, jname, NULL);
 
-    int fd = open("/dev/uinput", O_RDWR);
+    int fd = open("/dev/uinput", O_RDWR | O_CLOEXEC);
     if (fd < 0) {
         LOGE("open /dev/uinput failed: %s", strerror(errno));
         (*env)->ReleaseStringUTFChars(env, jname, name);
@@ -71,12 +123,16 @@ Java_com_vanzetta_raphnetbridge_GamepadInjectorService_nativeOpenUinput(JNIEnv *
     // whether that command actually reaches the adapter is unverified (this adapter's generic
     // command channel was found unresponsive to reads in earlier testing; SET_VIBRATION is a
     // fire-and-forget write, untested), this just wires the Android side so it CAN be tried.
-    ioctl(fd, UI_SET_EVBIT, EV_FF);
-    ioctl(fd, UI_SET_FFBIT, FF_RUMBLE);
+    // Rumble is switched off (1.2, 2026-12-24): the Shield's input system froze while this device was being
+    // removed with force feedback enabled. Cause not proven; this removes one suspect. To bring rumble back,
+    // restore EV_FF / FF_RUMBLE, ff_effects_max = 1 and the raphnet-ff thread.
 
     // Bit0..15 of the raphnet report, in order, re-emitted under the SAME evdev codes the
     // adapter's own kernel driver already used (real, live-captured this session) — except
     // bit12 (D-Pad Left), the one actually broken. See file header.
+    moonlight = strstr(name, "Moonlight") != NULL;
+    moonlight_n64 = strstr(name, "N64") != NULL;
+
     static const int buttons[] = {
         BTN_SOUTH,              // bit0  A
         BTN_EAST,               // bit1  B
@@ -94,12 +150,18 @@ Java_com_vanzetta_raphnetbridge_GamepadInjectorService_nativeOpenUinput(JNIEnv *
         BTN_THUMBL,             // bit13 D-Pad Right
         BTN_THUMBR,             // bit14 unused (always 0 on real hardware)
     };
-    for (size_t i = 0; i < sizeof(buttons) / sizeof(buttons[0]); i++) {
-        ioctl(fd, UI_SET_KEYBIT, buttons[i]);
+    if (moonlight) {
+        const struct key_map *map = moonlight_n64 ? moon_n64 : moon_gc;
+        size_t count = moonlight_n64 ? sizeof(moon_n64) / sizeof(moon_n64[0]) : sizeof(moon_gc) / sizeof(moon_gc[0]);
+        for (size_t i = 0; i < count; i++) ioctl(fd, UI_SET_KEYBIT, map[i].code);
+    } else {
+        for (size_t i = 0; i < sizeof(buttons) / sizeof(buttons[0]); i++) {
+            ioctl(fd, UI_SET_KEYBIT, buttons[i]);
+        }
     }
 
-    static const int absAxes[] = { ABS_X, ABS_Y, ABS_RX, ABS_RY, ABS_Z, ABS_RZ, ABS_HAT0X, ABS_HAT0Y };
-    for (size_t i = 0; i < sizeof(absAxes) / sizeof(absAxes[0]); i++) {
+    static const int absAxes[] = { ABS_X, ABS_Y, ABS_Z, ABS_RZ, ABS_BRAKE, ABS_GAS, ABS_HAT0X, ABS_HAT0Y };
+    for (size_t i = 0; !moonlight && i < sizeof(absAxes) / sizeof(absAxes[0]); i++) {
         ioctl(fd, UI_SET_ABSBIT, absAxes[i]);
     }
 
@@ -117,12 +179,13 @@ Java_com_vanzetta_raphnetbridge_GamepadInjectorService_nativeOpenUinput(JNIEnv *
     // range declared here is the already-centered -16000..16000 real value.
     dev.absmin[ABS_X] = -16000; dev.absmax[ABS_X] = 16000;
     dev.absmin[ABS_Y] = -16000; dev.absmax[ABS_Y] = 16000;
-    dev.absmin[ABS_RX] = -16000; dev.absmax[ABS_RX] = 16000;
-    dev.absmin[ABS_RY] = -16000; dev.absmax[ABS_RY] = 16000;
+    // C-stick on Z/RZ: Android and RetroArch read that pair as the right stick (2026-12-24).
+    dev.absmin[ABS_Z] = -16000; dev.absmax[ABS_Z] = 16000;
+    dev.absmin[ABS_RZ] = -16000; dev.absmax[ABS_RZ] = 16000;
     // Triggers: firmware baseline is also 16000, deflecting positive only in the default
     // (non-FULL_SLIDERS) mode — Java side pre-subtracts 16000 the same way.
-    dev.absmin[ABS_Z] = 0; dev.absmax[ABS_Z] = 16000;
-    dev.absmin[ABS_RZ] = 0; dev.absmax[ABS_RZ] = 16000;
+    dev.absmin[ABS_BRAKE] = 0; dev.absmax[ABS_BRAKE] = 16000;
+    dev.absmin[ABS_GAS] = 0; dev.absmax[ABS_GAS] = 16000;
     // D-Pad as a hat/POV axis, -1/0/1 per axis — the conventional representation nearly
     // every emulator's Android controller backend (Dolphin included) binds D-Pad to by
     // default, distinct from the discrete BTN_SELECT/BTN_0/etc bits above. Those discrete
@@ -133,7 +196,19 @@ Java_com_vanzetta_raphnetbridge_GamepadInjectorService_nativeOpenUinput(JNIEnv *
     // nothing already working (Down/Right via BTN_START/BTN_THUMBL) regresses.
     dev.absmin[ABS_HAT0X] = -1; dev.absmax[ABS_HAT0X] = 1;
     dev.absmin[ABS_HAT0Y] = -1; dev.absmax[ABS_HAT0Y] = 1;
-    dev.ff_effects_max = 1; // one rumble effect slot, all we need for on/off vibration
+    if (moonlight) {
+        memset(dev.absmin, 0, sizeof(dev.absmin));
+        memset(dev.absmax, 0, sizeof(dev.absmax));
+        setup_axis(&dev, fd, ABS_X, -16000, 16000);
+        setup_axis(&dev, fd, ABS_Y, -16000, 16000);
+        setup_axis(&dev, fd, ABS_Z, -16000, 16000);  // right stick X
+        setup_axis(&dev, fd, ABS_RZ, -16000, 16000); // right stick Y
+        setup_axis(&dev, fd, ABS_BRAKE, 0, 16000);   // left trigger
+        setup_axis(&dev, fd, ABS_GAS, 0, 16000);     // right trigger
+        setup_axis(&dev, fd, ABS_HAT0X, -1, 1);
+        setup_axis(&dev, fd, ABS_HAT0Y, -1, 1);
+    }
+    dev.ff_effects_max = 0; // one rumble effect slot, all we need for on/off vibration
 
     if (write(fd, &dev, sizeof(dev)) < 0) {
         LOGE("write uinput_user_dev failed: %s", strerror(errno));
@@ -172,6 +247,11 @@ Java_com_vanzetta_raphnetbridge_GamepadInjectorService_nativeSendReport(
     (void) env; (void) thiz;
     if (fd < 0) return;
 
+    if (moonlight) {
+        send_moonlight(fd, buttonBits, x, y, cx, cy, lt, rt);
+        return;
+    }
+
     static const int buttonCodes[] = {
         BTN_SOUTH, BTN_EAST, BTN_C, BTN_NORTH, BTN_WEST, BTN_Z,
         BTN_TL, BTN_TR, BTN_TL2, BTN_TR2, BTN_SELECT, BTN_START,
@@ -200,10 +280,10 @@ Java_com_vanzetta_raphnetbridge_GamepadInjectorService_nativeSendReport(
 
     write_event(fd, EV_ABS, ABS_X, x);
     write_event(fd, EV_ABS, ABS_Y, y);
-    write_event(fd, EV_ABS, ABS_RX, cx);
-    write_event(fd, EV_ABS, ABS_RY, cy);
-    write_event(fd, EV_ABS, ABS_Z, lt);
-    write_event(fd, EV_ABS, ABS_RZ, rt);
+    write_event(fd, EV_ABS, ABS_Z, cx);
+    write_event(fd, EV_ABS, ABS_RZ, -cy); // same extra flip as the Moonlight layout
+    write_event(fd, EV_ABS, ABS_BRAKE, lt);
+    write_event(fd, EV_ABS, ABS_GAS, rt);
 
     write_event(fd, EV_SYN, SYN_REPORT, 0);
 }

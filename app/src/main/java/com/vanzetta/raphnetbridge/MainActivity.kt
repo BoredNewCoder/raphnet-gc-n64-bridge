@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.ServiceConnection
 import android.os.Bundle
 import android.os.IBinder
+import android.view.KeyEvent
 import android.widget.Button
 import android.widget.ScrollView
 import android.widget.TextView
@@ -32,6 +33,7 @@ class MainActivity : Activity() {
     private val logListener: (String) -> Unit = { line ->
         runOnUiThread {
             logView.append(line)
+            refreshModeButton() // the mode can change by itself when controllers are swapped
             scroll.post { scroll.fullScroll(ScrollView.FOCUS_DOWN) }
         }
     }
@@ -97,6 +99,12 @@ class MainActivity : Activity() {
         ContextCompat.startForegroundService(this, svcIntent)
         bindService(svcIntent, serviceConnection, Context.BIND_AUTO_CREATE)
     }
+
+    // Testing buttons on this screen must not press the Mode button. Android turns an unused gamepad A
+    // into a "select" click, so swallow it here. The TV remote's select button still changes the mode.
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean =
+        (event.keyCode == KeyEvent.KEYCODE_BUTTON_A && event.device?.name?.startsWith("Raphnet") == true) ||
+            super.dispatchKeyEvent(event)
 
     override fun onDestroy() {
         service?.setLogListener(null)
