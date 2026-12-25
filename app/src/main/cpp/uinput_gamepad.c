@@ -78,8 +78,11 @@ static void setup_axis(struct uinput_user_dev *dev, int fd, int axis, int min, i
 static void send_moonlight(int fd, int bits, int x, int y, int cx, int cy, int lt, int rt) {
     const struct key_map *map = moonlight_n64 ? moon_n64 : moon_gc;
     size_t count = moonlight_n64 ? sizeof(moon_n64) / sizeof(moon_n64[0]) : sizeof(moon_gc) / sizeof(moon_gc[0]);
-    for (size_t i = 0; i < count; i++) {
-        write_event(fd, EV_KEY, map[i].code, (bits >> map[i].bit) & 1);
+    if ((bits & 0x3c) != 0x3c) { // 0x3c = Z, Start, L, R: the leave combo below owns the buttons then
+        for (size_t i = 0; i < count; i++) {
+            write_event(fd, EV_KEY, map[i].code, (bits >> map[i].bit) & 1);
+        }
+        if (moonlight_n64) write_event(fd, EV_KEY, BTN_TR, 0);
     }
 #define BIT(n) ((bits >> (n)) & 1)
     int rx, ry;
@@ -92,8 +95,20 @@ static void send_moonlight(int fd, int bits, int x, int y, int cx, int cy, int l
         rx = cx;
         ry = -cy; // same extra flip the GameCube main stick needs
     }
-    write_event(fd, EV_ABS, ABS_HAT0X, BIT(13) - BIT(12));
-    write_event(fd, EV_ABS, ABS_HAT0Y, BIT(11) - BIT(10));
+    // Leave-the-stream combo: L + R + Z + Start (N64 and GameCube). These pads have no Select, so they cannot
+    // make Moonlight's own quit combo (Start+Select+LB+RB); send that for them. Moonlight disconnects on release.
+    // The order matters: Start goes down last, so Moonlight never sees Start+Select alone (its Guide shortcut).
+    int leave = BIT(2) && BIT(3) && BIT(4) && BIT(5);
+    if (leave) {
+        write_event(fd, EV_KEY, BTN_THUMBL, 0);
+        write_event(fd, EV_KEY, BTN_START, 0);
+        write_event(fd, EV_KEY, BTN_TL, 1);
+        write_event(fd, EV_KEY, BTN_TR, 1);
+    }
+    write_event(fd, EV_KEY, BTN_SELECT, leave);
+    if (leave) write_event(fd, EV_KEY, BTN_START, 1);
+    write_event(fd, EV_ABS, ABS_HAT0X, leave ? 0 : BIT(13) - BIT(12));
+    write_event(fd, EV_ABS, ABS_HAT0Y, leave ? 0 : BIT(11) - BIT(10));
 #undef BIT
     write_event(fd, EV_ABS, ABS_X, x);
     write_event(fd, EV_ABS, ABS_Y, y);
@@ -154,6 +169,10 @@ Java_com_vanzetta_raphnetbridge_GamepadInjectorService_nativeOpenUinput(JNIEnv *
         const struct key_map *map = moonlight_n64 ? moon_n64 : moon_gc;
         size_t count = moonlight_n64 ? sizeof(moon_n64) / sizeof(moon_n64[0]) : sizeof(moon_gc) / sizeof(moon_gc[0]);
         for (size_t i = 0; i < count; i++) ioctl(fd, UI_SET_KEYBIT, map[i].code);
+        // for the leave-the-stream combo (see send_moonlight)
+        ioctl(fd, UI_SET_KEYBIT, BTN_SELECT);
+        ioctl(fd, UI_SET_KEYBIT, BTN_TL);
+        ioctl(fd, UI_SET_KEYBIT, BTN_TR);
     } else {
         for (size_t i = 0; i < sizeof(buttons) / sizeof(buttons[0]); i++) {
             ioctl(fd, UI_SET_KEYBIT, buttons[i]);

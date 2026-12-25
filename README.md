@@ -25,6 +25,8 @@ endorsed by, or supported by [raphnet.net](https://raphnet.net).**
 
 **RetroArch tip:** RetroArch 1.22.2 on the Shield ignores a controller first used after a game is already running. Start the game with the controller you will play with.
 
+**v1.7:** in a Moonlight stream, hold **L + R + Z + Start** (N64 or GameCube) and let go to leave the stream. The game keeps running on the PC. Tested with the GameCube pad; not yet with the N64 pad.
+
 ## Why this exists
 
 raphnet's GC/N64-to-USB adapter reports D-Pad Left as raw `BTN_MODE` —
